@@ -87,7 +87,7 @@ jobs:
           persist-credentials: false # nothing is left on disk; only the semantic-release step gets a token
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc # semantic-release 26 needs Node >=26.13
           package-manager-cache: false
@@ -142,7 +142,7 @@ jobs:
       # Build steps: leave every file to ship in dist/. No dependency cache in release jobs: a cache written by any
       # branch's run could be restored here.
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
@@ -203,7 +203,7 @@ jobs:
           path: dist
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc # trusted publishing needs npm 11.5.1 or later (Node 26 bundles npm 11.20)
           package-manager-cache: false
