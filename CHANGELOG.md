@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.3.4](https://github.com/maubergine/homebridge-meaco/compare/v1.3.3...v1.3.4) (2026-12-14)
+
+### Bug Fixes
+
+* **deps:** bump the production group with 2 updates ([#122](https://github.com/maubergine/homebridge-meaco/issues/122)) ([4da713b](https://github.com/maubergine/homebridge-meaco/commit/4da713bd9b14f47afe04232e157567bc6b5163e5))
+* **deps:** bump ws from 8.23.1 to 8.23.2 in the production group ([#127](https://github.com/maubergine/homebridge-meaco/issues/127)) ([048c00d](https://github.com/maubergine/homebridge-meaco/commit/048c00de55b0968468dcd902253b17b05551cf57))
+
+
+📦 Published to npm: [homebridge-meaco@1.3.4](https://www.npmjs.com/package/homebridge-meaco/v/1.3.4)
+
 ## [1.3.3](https://github.com/maubergine/homebridge-meaco/compare/v1.3.2...v1.3.3) (2026-11-16)
 
 ### Bug Fixes
