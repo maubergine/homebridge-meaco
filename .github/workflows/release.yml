@@ -21,6 +21,12 @@ name: Release
 # GitHub App (RELEASE_APP_PRIVATE_KEY and the RELEASE_APP_CLIENT_ID variable in the `release` environment), the bypass
 # actor on the main and tag rulesets: release commits skip review, the merge queue and commit signing. The token is
 # minted after `npm ci --ignore-scripts` and handed to the semantic-release step only; no credential is persisted.
+#
+# Resuming: if any job after the tag is created fails, the GitHub release stays a draft (it is published last).
+# Re-running failed jobs uses the workflow file of the original run, so a fix to this file never reaches it. Instead,
+# run this workflow by hand with `tag` set to the stuck tag (e.g. `gh workflow run release.yml -f tag=v1.2.3`): it
+# skips semantic-release, rebuilds and re-attests the artefacts from the tag, publishes to npm unless that version is
+# already there, then publishes the draft. Each step is safe to repeat.
 
 on:
   push:
@@ -30,6 +36,11 @@ on:
   schedule:
     - cron: "17 6 * * *"
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Resume an unfinished release: an existing v* tag whose GitHub release is still a draft. Leave empty for a normal run."
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -45,6 +56,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       due: ${{ steps.plan.outputs.due }}
+      resume_tag: ${{ steps.plan.outputs.resume_tag }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -54,8 +66,19 @@ jobs:
 
       - name: Look for releasable commits since the last release
         id: plan
+        env:
+          RESUME_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
+          if [ -n "${RESUME_TAG:-}" ]; then
+            [[ "$RESUME_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] \
+              || { echo "::error::'$RESUME_TAG' is not a v<major>.<minor>.<patch> tag."; exit 1; }
+            git rev-parse -q --verify "refs/tags/$RESUME_TAG" >/dev/null \
+              || { echo "::error::Tag $RESUME_TAG does not exist."; exit 1; }
+            { echo "due=false"; echo "resume_tag=$RESUME_TAG"; } >> "$GITHUB_OUTPUT"
+            echo "Resuming the release of $RESUME_TAG."
+            exit 0
+          fi
           last=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)
           # Not `grep -q`: it exits on the first match, git log gets SIGPIPE and pipefail fails the test.
           log=$(git log --format='%s%n%b' "${last:+$last..}HEAD")
@@ -69,24 +92,36 @@ jobs:
 
   release:
     needs: plan
-    if: needs.plan.outputs.due == 'true'
+    if: needs.plan.outputs.due == 'true' || needs.plan.outputs.resume_tag != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: release
     permissions:
       contents: read # the write credential is the release App's short-lived token, minted just before it's needed
     outputs:
-      release_created: ${{ steps.release.outputs.release_created }}
-      tag_name: ${{ steps.release.outputs.tag_name }}
-      version: ${{ steps.release.outputs.version }}
+      release_created: ${{ steps.resume.outputs.release_created || steps.release.outputs.release_created }}
+      tag_name: ${{ steps.resume.outputs.tag_name || steps.release.outputs.tag_name }}
+      version: ${{ steps.resume.outputs.version || steps.release.outputs.version }}
+    env:
+      RESUME_TAG: ${{ needs.plan.outputs.resume_tag }}
     steps:
+      - name: Resume an existing tag
+        id: resume
+        if: env.RESUME_TAG != ''
+        run: |
+          set -euo pipefail
+          # release_created means "a release for the later jobs to finish", so a resume sets it too.
+          { echo "release_created=true"; echo "tag_name=$RESUME_TAG"; echo "version=${RESUME_TAG#v}"; } >> "$GITHUB_OUTPUT"
+
       - name: Checkout
+        if: env.RESUME_TAG == ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false # nothing is left on disk; only the semantic-release step gets a token
 
       - name: Set up Node.js
+        if: env.RESUME_TAG == ''
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc # semantic-release 26 needs Node >=26.13
@@ -94,9 +129,11 @@ jobs:
 
       # Tooling comes from the committed lockfile, with no install scripts, before any credential exists.
       - name: Install dependencies
+        if: env.RESUME_TAG == ''
         run: npm ci --ignore-scripts
 
       - name: Create release app token
+        if: env.RESUME_TAG == ''
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
@@ -105,6 +142,7 @@ jobs:
           permission-contents: write # push the release commit and tag, create the draft release
 
       - name: Tag and draft the release
+        if: env.RESUME_TAG == ''
         id: release
         env:
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -133,6 +171,15 @@ jobs:
       TAG: ${{ needs.release.outputs.tag_name }}
       VERSION: ${{ needs.release.outputs.version }}
     steps:
+      - name: Check the release is still a draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ] \
+            || { echo "::error::The $TAG release is already published: nothing to resume."; exit 1; }
+
       - name: Checkout the release tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -195,12 +242,23 @@ jobs:
     permissions:
       contents: read
       id-token: write # npm trusted publishing and provenance
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
     steps:
+      # Only .nvmrc, for setup-node: nothing from the checkout is built or published.
+      - name: Checkout .nvmrc at the release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release.outputs.tag_name }}
+          sparse-checkout: .nvmrc
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
       - name: Download the attested tarball
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-dist
-          path: dist
+          path: ${{ runner.temp }}/dist # outside the checkout
 
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -212,8 +270,14 @@ jobs:
       - name: Verify and publish to npm
         run: |
           set -euo pipefail
-          cd dist
+          cd "$RUNNER_TEMP/dist"
           grep -F '.tgz' SHA256SUMS | sha256sum --check -
+          name=$(tar -xOzf ./*.tgz package/package.json | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).name")
+          # Safe to repeat: a version already on npm (an earlier attempt got this far) is left alone.
+          if npm view "$name@$VERSION" version >/dev/null 2>&1; then
+            echo "$name@$VERSION is already on npm; skipping publish."
+            exit 0
+          fi
           v=$(npm --version)
           [ "$(printf '%s\n' 11.5.1 "$v" | sort -V | head -n 1)" = 11.5.1 ] || { echo "::error::npm $v is too old for trusted publishing"; exit 1; }
           npm publish ./*.tgz --provenance --access public
