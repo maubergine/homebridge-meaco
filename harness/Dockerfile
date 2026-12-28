@@ -3,4 +3,4 @@
 # moves the digest when the `synology` tag is republished.
 #
 # The digest below is synology-2026-10-16.
-FROM homebridge/homebridge:synology@sha256:012c80dbd281166459035973087677d638369ab40883fe6f5ed7a2d454aab70d
+FROM homebridge/homebridge:synology@sha256:00e66857321d1c83cabcb23b66593f81c333deee8dad16ac1bfb3c6cfa58169b
